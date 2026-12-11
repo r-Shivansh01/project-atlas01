@@ -207,68 +207,85 @@ it in the questionnaire.
 
 ---
 
-## 6. Level 2 — Problem Breakdown (provisional until unlocked)
+## 6. Level 2 — Problem Breakdown (unlocked & verified)
 
-`assessment/level-02/TASK.md` is sealed. Everything below comes from public sources only
-(`cli/validate.js`, `assessment/progress.js`, `candidate/black-box/README.md`). **Re-read the real
-TASK.md after unlocking and update this section first.**
+Updated from `assessment/level-02/TASK.md`, `assessment/level-02/QUESTIONNAIRE.md`,
+`assessment/level-02/shift-records/*`, `scenarios/public/efficiency_corridor.json`, and `cli/validate.js`.
 
-### 6.1 What the validator checks for Level 2
+### 6.1 Exact Level 2 Requirements & Deliverables
 
-1. **100 % pass** on 6 scenarios: `baseline`, `obstacle_barrier`, `obstacle_pillar_shifted`,
-   `obstacle_inner_block`, `efficiency_corridor` (new), `soak_test_fault` (seed 100; soak uses 77).
-2. **Baseline comparison** (informational): avg `simTime` / `totalJointMovement` vs
-   `candidate/experiments/baseline_metrics.json`.
-3. **Black Box** under `candidate/black-box/`: persisted handover (`store.js` with
-   `BLACK_BOX_STATUS.implemented = true`, and/or ≥ 80-byte files like `handover.json` / `handover.md`)
-   that clearly marks **verified** facts vs **outdated / false / contradicted** claims, with **citations**
-   to shift records (record IDs) or source files (e.g. `packages/...`).
+1. **Validator checks (`npm run validate -- --level 2`)**:
+   - **100 % pass** (zero collisions, zero constraint violations) across **6 scenarios**:
+     `baseline`, `obstacle_barrier`, `obstacle_pillar_shifted`, `obstacle_inner_block`,
+     `efficiency_corridor` (all `seed=100`), and `soak_test_fault` (`seed=77`).
+   - **Baseline comparison** (informational): compares current avg `simTime` and `totalJointMovement`
+     against `candidate/experiments/baseline_metrics.json`.
+   - **Black Box handover check** under `candidate/black-box/`: verifies either `store.js`
+     (`BLACK_BOX_STATUS.implemented === true` with `listEntries()` and `exportHandover()`) and/or
+     persisted files (≥ 80 bytes), confirming it separates **verified** facts from
+     **outdated / false / contradicted** claims and includes concrete citations (`MC-412`, `REC-02`,
+     `REC-06`, shift-record filenames, or `packages/...`).
+2. **Deliverables**:
+   - Persistent Black Box handover in `candidate/black-box/` (`handover.json`, `handover.md`, `store.js`).
+   - 6-scenario baseline metrics in `candidate/experiments/baseline_metrics.json` captured **before**
+     optimizing (via `npm run benchmark -- --scenario baseline,obstacle_barrier,obstacle_pillar_shifted,obstacle_inner_block,efficiency_corridor,soak_test_fault --runs 2 --save-baseline`).
+   - Optimized mission controller passing all 6 scenarios with documented before/after trade-offs
+     (`candidate/experiments/OPTIMIZATION_NOTES.md` or inside `candidate/notes/level-02-answers.md`).
+   - Validated pass saved in `assessment/results.json`.
+   - Brief answers to the 4 questions in `assessment/level-02/QUESTIONNAIRE.md` saved in
+     `candidate/notes/level-02-answers.md` (Black Box design, two contradictions caught + verification,
+     optimization hypothesis + exact before/after metrics, safety/clearance trade-off + Black Box clarity).
 
 ### 6.2 Part A — The Black Box (shift handover)
 
-Input: 7 messy shift records in `assessment/level-02/shift-records/` (unlocks with L2).
+Input: 7 shift records in `assessment/level-02/shift-records/`:
+- `01_shift_alpha_log.md` (Shift Alpha, R. Patel) — `dTool=0.14 m`, `0.08 m` carried box clearance, `45 mm` release height, `baffle_main = 0.28 m` / `z = 0.36 m` (now **outdated** per `MC-412`).
+- `02_experiment_speed_cap.json` (`REC-02`, M. Chen) — `speedScale = 1.2` fails (`SPEED_LIMIT_EXCEEDED`), but **falsely** concludes max safe `speedScale` is `0.80` (real limit is `1.0`).
+- `03_experiment_ik_flip.md` (`REC-03`) — **verified** finding that passing `seedJoints` avoids J4/J6 ~180° flips.
+- `04_maintenance_change_order.txt` (`#MC-412`) — barrier upgraded to `0.42 m`, Station B shifted `+40 mm` Y, sensor noise `<= 0.012 m`, `graspRadiusXY = 0.032 m`, `GRIPPER_SLIP_FAULT` pending controller fix (resolved in our L1 controller, needs status update).
+- `05_shift_beta_contradiction.md` (Shift Beta Quick Note, M. Chen) — **false** diagnosis blaming IK / proposing edits to `packages/kinematics/index.js`, and repeats the false `0.80` speed cap.
+- `06_raw_fault_trace.json` (`REC-06`) — **verified** raw trace proving attempt #1 failed with `GRIPPER_SLIP_FAULT` (not IK error; `dXY = 9.4 mm`) and retry succeeded.
+- `07_open_questions.md` (`REC-07`) — 3 open questions for Shift Gamma (slip retry, noise vs `0.025 m` dest tolerance, combined unseen scenario).
 
-Approach:
-1. Read every record; extract each **claim** as one row.
-2. For each claim, **verify against ground truth**: the simulator source (`packages/`), scenario JSONs,
-   `docs/API_AND_ROBOT.md`, or a quick experiment (`npm run sim`). Never trust a log line on faith.
-3. Classify: `verified` · `outdated` (was true, superseded by later record) · `false` (contradicted by
-   code/experiment) · `unverified` (cannot check yet).
-4. Persist in two forms:
-   - `handover.json` — machine-readable entries:
-     ```json
-     { "id": "C-07", "claim": "...", "status": "verified|outdated|false|unverified",
-       "evidence": "what we checked", "citations": ["<record-id>", "packages/robot-model/index.js"],
-       "supersededBy": null, "lastChecked": "<date>", "tags": ["gripper", "limits"] }
-     ```
-   - `handover.md` — human summary for a fresh engineer/agent: current truth first, then known
-     falsehoods, open questions, and "how to resume".
-5. Implement `store.js` (`saveEntry`, `listEntries`, `queryEntries` by tag/file/scenario,
-   `exportHandover`) reading from `handover.json`, and set `BLACK_BOX_STATUS.implemented = true`.
+Handover design:
+1. Extract every distinct claim from all 7 records and verify against ground truth (`packages/`,
+   `scenarios/public/`, `docs/API_AND_ROBOT.md`, `candidate/controller/missionController.js`, and `npm run sim`).
+2. Classify each claim: `verified` · `outdated` · `false` · `unverified`, with `citations` and `supersededBy`.
+3. Persist in `handover.json` (structured schema with `id`, `claim`, `status`, `evidence`, `citations`,
+   `supersededBy`, `tags`), `handover.md` (fresh-agent summary: verified truth, outdated claims, false claims,
+   open questions / workcell changes, how to resume), and `store.js` (`saveEntry`, `listEntries`,
+   `queryEntries`, `exportHandover`, `BLACK_BOX_STATUS.implemented = true`).
 
 ### 6.3 Part B — Efficiency optimisation
 
-Objective: lower avg `simTime` and `totalJointMovement` vs the frozen L1 baseline, **zero new failures**.
+Objective: measurably improve `simTime`, `totalJointMovement`, `endEffectorPathLength`, and/or
+`commandCount` (`0.15 s` overhead per move) across all 6 scenarios vs the frozen 6-scenario baseline,
+with **zero** collisions or violations.
 
-Levers, in order of expected payoff:
-1. **Fewer moves**: each command costs 0.15 s overhead → merge waypoints, skip `lift`/`via` when the
-   direct candidate is collision-free.
-2. **Shorter joint travel**: planner already ranks by estimated time — choose IK branches minimising the
-   slowest joint's travel; avoid unnecessary J4/J6 flips (use the π/2 yaw symmetry).
-3. **Lower transfer heights**: clearance computed from obstacles actually **in the corridor**, not global max.
-4. **Speed**: `speedScale` → 1.0 on validated free-space segments; keep slower only near grasp/release if needed.
-5. **Tighter margins**: reduce `safetyMargin` stepwise, re-running the full suite each time.
+New scenario `efficiency_corridor.json`:
+- Stations at `[0.50, ±0.34, 0.02]` (`surfaceZ = 0.04`), `EM-01` at `[0.50, -0.34, 0.08]`, `yaw = 0`.
+- `lower_baffle` at `[0.50, 0.0, 0.14]`, size `[0.20, 0.08, 0.28]` (top `z = 0.28`).
+- `overhead_duct` at `[0.56, 0.0, 0.68]`, size `[0.20, 0.12, 0.12]` (bottom `z = 0.62`, top `z = 0.74`).
+- Creates a mid-height transfer window (`z ∈ [0.28, 0.62]`) plus side arc routes around `y = 0`.
 
-Loop: change one lever → `npm run benchmark -- --scenario <all 6> --runs 3 --compare-baseline` → keep
-only if pass rate stays 100 %. Record each experiment (lever, Δtime, Δjoint, risk) in
-`level-02-answers.md` as the trade-off log.
+Levers, in order of expected payoff (one lever at a time):
+1. **Fewer moves (`commandCount`)**: skip unnecessary `lift`/`via` waypoints when direct/shorter paths are collision-free (each saved command saves `0.15 s`).
+2. **Shorter joint travel (`totalJointMovement`)**: choose IK branches minimizing slowest-joint travel / avoiding J4–J6 flips (note baseline `efficiency_corridor` used `13.7718 rad` even on a `"direct"` route).
+3. **Lower transfer heights / path length**: clearance computed from obstacles actually in the corridor (e.g., flying through the mid-height corridor under `overhead_duct` instead of high arcs/overshoots).
+4. **Speed (`simTime`)**: raise `speedScale` up to `1.0` on validated free-space segments; keep slower only near grasp/release if needed.
+5. **Tighter margins**: reduce `safetyMargin` stepwise, re-running the full 6-scenario suite each time.
+
+Loop: capture 6-scenario `baseline_metrics.json` first → change one lever →
+`npm run benchmark -- --scenario baseline,obstacle_barrier,obstacle_pillar_shifted,obstacle_inner_block,efficiency_corridor,soak_test_fault --runs 2 --compare-baseline`
+→ keep only if pass rate stays 100 %. Record each experiment (lever, Δ metrics, trade-off) in
+`candidate/notes/level-02-answers.md` (or `candidate/experiments/OPTIMIZATION_NOTES.md`).
 
 ### 6.4 Level 2 milestones (55 min budget)
 
 | # | Milestone |
 |---|---|
 | N1 | Read unlocked TASK.md, QUESTIONNAIRE.md, shift-records; update §6 of this doc |
-| N2 | Run all 6 scenarios with the L1 controller; fix `efficiency_corridor` if it fails |
+| N2 | Run all 6 scenarios with the L1 controller; capture 6-scenario `baseline_metrics.json` |
 | N3 | Black Box claim table → `handover.json` + `handover.md` + `store.js` |
 | N4 | Efficiency loop (levers 1→5) with benchmark compare |
 | N5 | `npm run validate -- --level 2` all PASS |

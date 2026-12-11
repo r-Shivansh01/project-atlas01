@@ -1,0 +1,85 @@
+{
+  "savedAt": "2026-12-11T06:37:03.163Z",
+  "scenarios": [
+    "baseline",
+    "obstacle_barrier",
+    "obstacle_pillar_shifted",
+    "obstacle_inner_block",
+    "soak_test_fault"
+  ],
+  "runsPerScenario": 3,
+  "startSeed": 100,
+  "aggregate": {
+    "totalRuns": 15,
+    "successes": 15,
+    "successRate": 1,
+    "avgSimTime": 8.4974,
+    "avgJointMovement": 10.5645,
+    "avgPathLength": 2.2873,
+    "avgCommandCount": 11.8,
+    "totalCollisions": 0,
+    "totalViolations": 0
+  },
+  "perScenario": {
+    "baseline": {
+      "runs": 3,
+      "successes": 3,
+      "successRate": 1,
+      "avgSimTime": 6.0734,
+      "avgJointMovement": 7.9657,
+      "avgPathLength": 1.962,
+      "avgCommandCount": 8,
+      "totalCollisions": 0,
+      "totalViolations": 0,
+      "avgPlacementErrorXY": 0
+    },
+    "obstacle_barrier": {
+      "runs": 3,
+      "successes": 3,
+      "successRate": 1,
+      "avgSimTime": 8.2084,
+      "avgJointMovement": 11.7661,
+      "avgPathLength": 2.4453,
+      "avgCommandCount": 11,
+      "totalCollisions": 0,
+      "totalViolations": 0,
+      "avgPlacementErrorXY": 0
+    },
+    "obstacle_pillar_shifted": {
+      "runs": 3,
+      "successes": 3,
+      "successRate": 1,
+      "avgSimTime": 9.637,
+      "avgJointMovement": 11.1482,
+      "avgPathLength": 2.1581,
+      "avgCommandCount": 13,
+      "totalCollisions": 0,
+      "totalViolations": 0,
+      "avgPlacementErrorXY": 0
+    },
+    "obstacle_inner_block": {
+      "runs": 3,
+      "successes": 3,
+      "successRate": 1,
+      "avgSimTime": 8.57,
+      "avgJointMovement": 9.4634,
+      "avgPathLength": 2.3353,
+      "avgCommandCount": 12,
+      "totalCollisions": 0,
+      "totalViolations": 0,
+      "avgPlacementErrorXY": 0
+    },
+    "soak_test_fault": {
+      "runs": 3,
+      "successes": 3,
+      "successRate": 1,
+      "avgSimTime": 9.9983,
+      "avgJointMovement": 12.4789,
+      "avgPathLength": 2.5357,
+      "avgCommandCount": 15,
+      "totalCollisions": 0,
+      "totalViolations": 0,
+      "avgPlacementErrorXY": 0
+    }
+  }
+}
