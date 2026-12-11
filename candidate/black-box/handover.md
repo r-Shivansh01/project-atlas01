@@ -24,7 +24,7 @@
 
 - **`C-06` (`02_experiment_speed_cap.json` / `REC-02`) & `C-15` (`05_shift_beta_contradiction.md`)**: Claim that safe maximum `speedScale` is `0.80` is **false** — contradicted by `ROBOT_MODEL.timing.maxSpeedScale = 1.0` (`packages/robot-model/index.js#L112`), `packages/simulation-engine/index.js#L557`, `docs/API_AND_ROBOT.md` (`[0.05, 1.0]`), and sim test (`speedScale=1.0 -> OK`).
 - **`C-14` (`05_shift_beta_contradiction.md`)**: Claim that Station A `closeGripper()` failure came from IK inaccuracy or out-of-envelope pose requiring a rewrite of `packages/kinematics/index.js` is **false** — contradicted by `06_raw_fault_trace.json` (`REC-06`: `GRIPPER_SLIP_FAULT`, retry `dXY=9.4 mm`) and `packages/simulation-engine/index.js#L917-L935`; also `packages/` must not be modified (`AGENTS.md`).
-- **`F-01` (own experiment, `efficiency_corridor` seed 100)**: **`contradicted/incomplete`** qualification to `03_experiment_ik_flip.md` (`REC-03`): passing `seedJoints` alone does NOT prevent a 180° J4 wrist flip when the nearest IK branch collides. On `efficiency_corridor` seed 100 transfer step 6, `front/up/positive` collided with `lower_baffle` (`minClearance = -0.00506 m` at `margin = 0.02`), so `validateSegment` (`candidate/strategies/routePlanner.js#L192-L205`) fell back via `allSolutions` to `front/up/negative`, flipping J4 by `3.1416 rad` (`8.2122 rad` total on step 6, `0.2 mm` `minObservedClearance`).
+- **`F-01` (own experiment, `efficiency_corridor` seed 100)**: **`contradicted/incomplete`** qualification to `03_experiment_ik_flip.md` (`REC-03`): passing `seedJoints` alone does NOT prevent a 180° J4 wrist flip when the nearest IK branch collides. On `efficiency_corridor` seed 100 transfer step 6, `front/up/positive` collided with `lower_baffle` (`minClearance = -0.00506 m` at `margin = 0.02`), so `validateSegment` (`candidate/strategies/routePlanner.js`) fell back via `allSolutions` to `front/up/negative`, flipping J4 by `3.1416 rad` (`8.2122 rad` total on step 6). **Fixed** in `candidate/strategies/routePlanner.js` by running a flip-free first planning pass (`allowFlip = false`, enforcing branch continuity and `MAX_LOADED_WRIST_DELTA`) with a flip fallback (`allowFlip = true`).
 
 ## Workcell changes
 
@@ -44,8 +44,8 @@
 
 1. **Unverified (`C-19`, `REC-07` Q3)**: Test simultaneous combination of tall/raised obstacles, shifted source & destination stations, bounded sensor noise, and `GRIPPER_SLIP_FAULT` by creating `candidate/experiments/custom_combined_faults.json` and running `npm run sim`.
 2. **Capture 6-scenario baseline [DONE]**: Saved in `candidate/experiments/baseline_metrics.json` across all 6 scenarios (frozen; do not re-run `--save-baseline`).
-3. **Efficiency optimization (Part B)**: Eliminate the `8.2122 rad` wrist-flip fallback in `efficiency_corridor` (`F-01`), then apply single-lever optimizations (fewer waypoints, IK branch selection, corridor-aware heights, `speedScale` up to `1.0` on free-space segments, tighter `safetyMargin`) with `--compare-baseline` checks.
-4. **Segment minClearance is not checked by the planner — efficiency_corridor transfer ran at 0.2 mm; add a minClearance threshold.**
+3. **Efficiency optimization (Part B)**: Wrist-flip fallback in `efficiency_corridor` (`F-01`) fixed via flip-free first pass (`allowFlip = false`) with flip fallback (`allowFlip = true`), alongside corridor-aware heights and `speedScale = 1.0` on free-space segments (`--compare-baseline` verified).
+4. **Segment `minClearance` [RESOLVED]**: `minObservedClearance` for the carried box comes from the SAT first-separating-axis gap (`packages/collision-engine/index.js` `obbToOBBOverlap`), which underestimates true distance; `0.2 mm` / `1.8 mm` readings are artifacts; `colliding` is exact. No threshold added.
 
 ## How to resume
 

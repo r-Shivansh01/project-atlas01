@@ -122,7 +122,7 @@
         "mode": "js-module",
         "target": "candidate/controller/missionController.js"
       },
-      "timestamp": "2026-12-11T07:55:13.965Z",
+      "timestamp": "2026-12-11T07:59:24.607Z",
       "baselineSummary": {
         "currentAvgSimTime": 8.1082,
         "baselineAvgSimTime": 8.3554,
@@ -235,7 +235,7 @@
         {
           "name": "Persistent Black Box handover saved under candidate/black-box/",
           "passed": true,
-          "details": "JS store.js active (20 entries)",
+          "details": "JS store.js active (21 entries)",
           "metrics": null
         },
         {
@@ -247,5 +247,5 @@
       ]
     }
   },
-  "updatedAt": "2026-12-11T07:55:13.966Z"
+  "updatedAt": "2026-12-11T07:59:24.607Z"
 }

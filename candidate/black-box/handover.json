@@ -92,7 +92,7 @@
     "source": "Own experiment (efficiency_corridor seed 100)",
     "claim": "Passing seedJoints alone does NOT prevent a 180 deg J4 wrist flip when the nearest IK branch collides, because validateSegment falls back through allSolutions.",
     "status": "contradicted/incomplete",
-    "evidence": "On efficiency_corridor (seed 100) transfer step 6 ([0.5,-0.34,0.265] -> [0.5,0.34,0.265]), even with seedJoints = prevJoints, the nearest branch (front/up/positive) collided with lower_baffle (minClearance = -0.00506 m at margin 0.02), so validateSegment (candidate/strategies/routePlanner.js#L192-L205) fell back to front/up/negative: J4 flipped 3.1416 rad, J5 moved 1.9291 rad, J6 moved 1.9472 rad (8.2122 rad total on step 6, 0.2 mm minObservedClearance). Qualifies/contradicts any assumption from REC-03 that seedJoints alone guarantees flip-free trajectories.",
+    "evidence": "On efficiency_corridor (seed 100) transfer step 6 ([0.5,-0.34,0.265] -> [0.5,0.34,0.265]), even with seedJoints = prevJoints, the nearest branch (front/up/positive) collided with lower_baffle (minClearance = -0.00506 m at margin 0.02), so validateSegment (candidate/strategies/routePlanner.js) fell back to front/up/negative: J4 flipped 3.1416 rad, J5 moved 1.9291 rad, J6 moved 1.9472 rad (8.2122 rad total on step 6). Fixed in candidate/strategies/routePlanner.js by running a flip-free first planning pass (allowFlip = false) with a flip fallback (allowFlip = true).",
     "citations": ["03_experiment_ik_flip.md (REC-03)", "candidate/strategies/routePlanner.js#L190-L205", "scenarios/public/efficiency_corridor.json"],
     "supersededBy": null,
     "scenarios": ["efficiency_corridor"],
@@ -218,5 +218,16 @@
     "supersededBy": null,
     "scenarios": ["soak_test_fault", "custom_combined_faults"],
     "tags": ["generalization", "open-question", "next-action"]
+  },
+  {
+    "id": "C-20",
+    "source": "Own investigation (packages/collision-engine/index.js)",
+    "claim": "Segment minObservedClearance for the carried box (e.g. 0.2 mm / 1.8 mm readings) requires a planner minClearance threshold.",
+    "status": "resolved",
+    "evidence": "minObservedClearance for the carried box comes from the SAT first-separating-axis gap (packages/collision-engine/index.js obbToOBBOverlap), which underestimates true distance; 0.2 mm / 1.8 mm readings are artifacts; colliding is exact. No threshold added.",
+    "citations": ["packages/collision-engine/index.js", "candidate/strategies/routePlanner.js"],
+    "supersededBy": null,
+    "scenarios": ["efficiency_corridor"],
+    "tags": ["collision", "clearance", "resolved"]
   }
 ]
