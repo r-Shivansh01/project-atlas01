@@ -1,0 +1,6 @@
+.env
+__pycache__/
+*.pyc
+out/sample_*.mp4
+out/sample_ground_truth.json
+out/frames_dir/

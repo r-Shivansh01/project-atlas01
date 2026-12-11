@@ -5,28 +5,45 @@
  * and `candidate/black-box/handover.md`.
  */
 
-import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
+const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
+let _node = null;
 
-const HANDOVER_JSON_URL = new URL('./handover.json', import.meta.url);
-const HANDOVER_MD_URL = new URL('./handover.md', import.meta.url);
-const HANDOVER_JSON_PATH = fileURLToPath(HANDOVER_JSON_URL);
-const HANDOVER_MD_PATH = fileURLToPath(HANDOVER_MD_URL);
+async function node() {
+  if (!IS_NODE) return null;
+  if (_node) return _node;
+  const fsMod = 'node:fs';
+  const urlMod = 'node:url';
+  const [{ default: fs }, { fileURLToPath }] = await Promise.all([
+    import(/* @vite-ignore */ fsMod),
+    import(/* @vite-ignore */ urlMod),
+  ]);
+  _node = {
+    fs,
+    jsonPath: fileURLToPath(new URL('./handover.json', import.meta.url)),
+    mdPath: fileURLToPath(new URL('./handover.md', import.meta.url)),
+  };
+  return _node;
+}
 
 export const BLACK_BOX_STATUS = {
   implemented: true,
   message: 'Level 2 Black Box handover active (backed by candidate/black-box/handover.json and handover.md).',
 };
 
-function readEntriesSync() {
-  if (!fs.existsSync(HANDOVER_JSON_PATH)) return [];
-  const raw = fs.readFileSync(HANDOVER_JSON_PATH, 'utf8');
+async function readEntries() {
+  const ctx = await node();
+  if (!ctx) return [];
+  if (!ctx.fs.existsSync(ctx.jsonPath)) return [];
+  const raw = ctx.fs.readFileSync(ctx.jsonPath, 'utf8');
   const parsed = JSON.parse(raw);
   return Array.isArray(parsed) ? parsed : [];
 }
 
-function writeEntriesSync(entries) {
-  fs.writeFileSync(HANDOVER_JSON_PATH, `${JSON.stringify(entries, null, 2)}\n`, 'utf8');
+async function writeEntries(entries) {
+  const ctx = await node();
+  if (!ctx) return false;
+  ctx.fs.writeFileSync(ctx.jsonPath, `${JSON.stringify(entries, null, 2)}\n`, 'utf8');
+  return true;
 }
 
 function matchesText(value, needle) {
@@ -58,14 +75,14 @@ export async function saveEntry(entry) {
     tags: Array.isArray(entry.tags) ? entry.tags : [],
   };
 
-  const entries = readEntriesSync();
+  const entries = await readEntries();
   const idx = entries.findIndex((e) => e.id === normalized.id);
   if (idx >= 0) {
     entries[idx] = normalized;
   } else {
     entries.push(normalized);
   }
-  writeEntriesSync(entries);
+  await writeEntries(entries);
 
   return {
     ok: true,
@@ -79,7 +96,7 @@ export async function saveEntry(entry) {
  * List all stored handover entries.
  */
 export async function listEntries() {
-  const entries = readEntriesSync();
+  const entries = await readEntries();
   return {
     ok: true,
     implemented: true,
@@ -93,7 +110,7 @@ export async function listEntries() {
  * @param {{ tag?: string, file?: string, scenario?: string, status?: string }} [query]
  */
 export async function queryEntries(query = {}) {
-  const entries = readEntriesSync();
+  const entries = await readEntries();
   const tagQ = typeof query.tag === 'string' ? query.tag.trim().toLowerCase() : '';
   const fileQ = typeof query.file === 'string' ? query.file.trim().toLowerCase() : '';
   const scenarioQ = typeof query.scenario === 'string' ? query.scenario.trim().toLowerCase() : '';
@@ -138,15 +155,16 @@ export async function queryEntries(query = {}) {
  * Export a concise shift-handover summary for a fresh engineering / AI agent session.
  */
 export async function exportHandover() {
-  const entries = readEntriesSync();
+  const entries = await readEntries();
   const byStatus = {};
   for (const e of entries) {
     const k = e.status || 'unknown';
     byStatus[k] = (byStatus[k] || 0) + 1;
   }
 
-  const markdown = fs.existsSync(HANDOVER_MD_PATH)
-    ? fs.readFileSync(HANDOVER_MD_PATH, 'utf8')
+  const ctx = await node();
+  const markdown = ctx && ctx.fs.existsSync(ctx.mdPath)
+    ? ctx.fs.readFileSync(ctx.mdPath, 'utf8')
     : null;
 
   return {
