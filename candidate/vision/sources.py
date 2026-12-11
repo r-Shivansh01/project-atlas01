@@ -59,20 +59,23 @@ def _iter_frame_dir(dir_path: Path, live_fps: float | None = None) -> Iterator[t
 
 
 def _open_camera_capture(idx: int) -> cv2.VideoCapture:
-    cap = cv2.VideoCapture(idx)
+    if sys.platform.startswith("win"):
+        cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
+        if not cap.isOpened():
+            cap.release()
+            cap = cv2.VideoCapture(idx)
+    elif sys.platform == "darwin":
+        cap = cv2.VideoCapture(idx, cv2.CAP_AVFOUNDATION)
+        if not cap.isOpened():
+            cap.release()
+            cap = cv2.VideoCapture(idx)
+    else:
+        cap = cv2.VideoCapture(idx)
     if not cap.isOpened():
         cap.release()
-        backend = None
-        if sys.platform.startswith("win"):
-            backend = cv2.CAP_DSHOW
-        elif sys.platform == "darwin":
-            backend = cv2.CAP_AVFOUNDATION
-        if backend is not None:
-            cap = cv2.VideoCapture(idx, backend)
-    if not cap.isOpened():
-        cap.release()
+        perm_os = "Windows" if sys.platform.startswith("win") else "OS"
         print(
-            f"camera {idx} not available; try --live 1 or check OS camera permission",
+            f"camera {idx} not available; try --live 1 or check {perm_os} camera permission",
             file=sys.stderr,
         )
         raise SystemExit(1)

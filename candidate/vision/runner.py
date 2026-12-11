@@ -56,6 +56,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=["auto", "realtime", "off"],
         help="Video pacing mode: auto (realtime for real providers, off for mocks)",
     )
+    parser.add_argument(
+        "--debug-grounding",
+        action="store_true",
+        help="Print one diagnostic line per grounding result",
+    )
     return parser.parse_args(argv)
 
 
@@ -75,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         grounder=grounder,
         work_width=args.work_width,
         reground_interval_s=args.reground_interval,
+        debug_grounding=args.debug_grounding,
     )
 
     writer: cv2.VideoWriter | None = None

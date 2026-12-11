@@ -375,11 +375,86 @@ def test_fps_benchmark() -> tuple[bool, str]:
     )
 
 
+def test_weak_appearance() -> tuple[bool, str]:
+    """Weak-appearance test: pale grey rotated rectangle on similar grey noisy background."""
+    w, h = 640, 480
+    n_frames = 120
+    fps = 30.0
+    rng = np.random.default_rng(42)
+
+    out_dir = Path(__file__).resolve().parent / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    mock_path = out_dir / "mock_weak_rect.json"
+
+    # Compute frame 0 bbox for the pale grey rotated rectangle
+    cx0, cy0 = 320.0, 240.0
+    rw, rh, angle = 140.0, 50.0, 25.0
+    pts0 = cv2.boxPoints(((cx0, cy0), (rw, rh), angle))
+    rx, ry, rbw, rbh = cv2.boundingRect(np.round(pts0).astype(np.int32))
+    bbox_norm = [
+        round(rx / float(w), 6),
+        round(ry / float(h), 6),
+        round((rx + rbw) / float(w), 6),
+        round((ry + rbh) / float(h), 6),
+    ]
+    mock_path.write_text(
+        json.dumps(
+            {
+                "found": True,
+                "bbox": bbox_norm,
+                "confidence": 0.95,
+                "label": "pale grey rectangle",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    grounder = VisionGrounder(mock=str(mock_path), mock_delay_ms=0)
+    pipeline = Pipeline(grounder=grounder)
+    records = []
+
+    try:
+        for i in range(n_frames):
+            bg = np.clip(128 + rng.integers(-14, 15, size=(h, w, 3)), 0, 255).astype(np.uint8)
+            cx = cx0 + 8.0 * math.sin(i * 0.1)
+            cy = cy0 + 6.0 * math.cos(i * 0.1)
+            pts = np.round(cv2.boxPoints(((cx, cy), (rw, rh), angle))).astype(np.int32)
+            cv2.fillPoly(bg, [pts], (162, 162, 162))
+            frame = bg
+
+            rec = pipeline.process_frame(frame, i * (1000.0 / fps), "the pale grey rectangle")
+            records.append(rec)
+            if i == 0:
+                time.sleep(0.05)
+    finally:
+        grounder.close()
+        try:
+            mock_path.unlink()
+        except OSError:
+            pass
+
+    tracking_count = sum(1 for r in records if r["status"] == "TRACKING")
+    tracking_pct = 100.0 * tracking_count / len(records)
+    reacq_count = sum(1 for r in records if r["status"] == "REACQUIRING")
+    lost_count = sum(1 for r in records if r["status"] == "LOST")
+
+    if tracking_pct < 80.0:
+        return (
+            False,
+            f"TRACKING={tracking_pct:.1f}% < 80% (TRACKING={tracking_count}, REACQUIRING={reacq_count}, LOST={lost_count})",
+        )
+    return (
+        True,
+        f"tracking={tracking_pct:.1f}% ({tracking_count}/{len(records)}), reacq={reacq_count}, lost={lost_count}",
+    )
+
+
 def main() -> int:
     tests = [
         ("geometry_unit_test", test_geometry),
         ("parser_unit_test", test_parser),
         ("end_to_end_test", test_end_to_end),
+        ("weak_appearance_test", test_weak_appearance),
         ("fps_benchmark", test_fps_benchmark),
     ]
     all_ok = True

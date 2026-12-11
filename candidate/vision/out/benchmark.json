@@ -1,9 +1,9 @@
 {
   "frames": 600,
   "resolution": "640x480",
-  "avg_latency_ms": 8.483,
-  "p95_latency_ms": 12.001,
-  "avg_fps": 117.89,
-  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "avg_latency_ms": 8.438,
+  "p95_latency_ms": 14.828,
+  "avg_fps": 118.51,
+  "cpu_model": "Intel64 Family 6 Model 126 Stepping 5, GenuineIntel",
   "passed": true
 }

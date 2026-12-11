@@ -21,10 +21,12 @@ class Pipeline:
         grounder: VisionGrounder,
         work_width: int = WORK_WIDTH,
         reground_interval_s: float = REGROUND_INTERVAL_S,
+        debug_grounding: bool = False,
     ) -> None:
         self.grounder = grounder
         self.work_width = max(64, int(work_width))
         self.reground_interval_s = float(reground_interval_s)
+        self.debug_grounding = bool(debug_grounding)
         self.tracker = SegmenterTracker()
 
         self._frame_idx: int = 0
@@ -79,18 +81,49 @@ class Pipeline:
             if latest.error is not None:
                 self.grounding_calls_failed += 1
 
+            applied = False
+            reason = ""
             keyframe = self._pending_keyframe if self._pending_keyframe is not None else work_bgr
-            if self.tracker.status == "TRACKING":
-                self.tracker.check_periodic_grounding(
+            plausible = False
+            if latest.found and latest.bbox_norm is not None:
+                x0, y0, x1, y1 = latest.bbox_norm
+                plausible = (
+                    0.0 <= x0 < x1 <= 1.0
+                    and 0.0 <= y0 < y1 <= 1.0
+                    and (x1 - x0) * (y1 - y0) >= 0.0001
+                )
+
+            if latest.error is not None:
+                reason = f"error:{latest.error}"
+            elif not latest.found:
+                reason = "found=false"
+                if self.tracker.status == "TRACKING":
+                    self.tracker.check_periodic_grounding(
+                        keyframe, False, None, scale_x, scale_y
+                    )
+            elif not plausible:
+                reason = "implausible_bbox"
+            elif self.tracker.status == "TRACKING":
+                reinit = self.tracker.check_periodic_grounding(
                     keyframe, latest.found, latest.bbox_norm, scale_x, scale_y
                 )
-                if latest.found:
-                    self._last_applied_ts_ms = timestamp_ms
+                self._last_applied_ts_ms = timestamp_ms
+                applied = True
+                reason = "periodic_reinit" if reinit else "periodic_ok"
             else:
-                if latest.found and latest.bbox_norm is not None:
-                    new_bbox = latest.bbox_norm
-                    init_frame = keyframe
-                    self._last_applied_ts_ms = timestamp_ms
+                new_bbox = latest.bbox_norm
+                init_frame = keyframe
+                self._last_applied_ts_ms = timestamp_ms
+                applied = True
+                reason = "init_from_grounding"
+
+            if self.debug_grounding:
+                print(
+                    f"[grounding] frame_ts={latest.frame_ts_ms:.1f} found={latest.found} "
+                    f"bbox={latest.bbox_norm} conf={latest.confidence:.2f} "
+                    f"err={latest.error} applied={'yes' if applied else 'no'} "
+                    f"reason={reason}"
+                )
 
         # Decide whether to submit a new async grounding request (never blocks)
         should_submit = False
@@ -105,7 +138,12 @@ class Pipeline:
                 if self._last_applied_ts_ms is not None
                 else self._last_submit_ts_ms
             )
-            if (timestamp_ms - ref_ts) >= (self.reground_interval_s * 1000.0):
+            interval_s = (
+                min(self.reground_interval_s, 1.0)
+                if self.tracker.is_weak
+                else self.reground_interval_s
+            )
+            if (timestamp_ms - ref_ts) >= (interval_s * 1000.0):
                 should_submit = True
 
         if should_submit and not self.grounder.busy():
@@ -116,6 +154,9 @@ class Pipeline:
                 self.grounding_calls_made += 1
 
         # Fast local tracking step
+        use_ref_check = (
+            self.tracker.status == "LOST" and self._last_grounding_source == "mock-color"
+        )
         step_out = self.tracker.step(
             work_bgr,
             timestamp_ms=timestamp_ms,
@@ -123,6 +164,7 @@ class Pipeline:
             scale_y=scale_y,
             new_grounding_bbox=new_bbox,
             init_frame_bgr=init_frame,
+            check_ref_area=use_ref_check,
         )
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0

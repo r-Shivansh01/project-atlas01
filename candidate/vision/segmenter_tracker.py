@@ -219,6 +219,11 @@ class SegmenterTracker:
         self.consecutive_reground_not_found: int = 0
         self._frame_counter: int = 0
 
+        self.is_weak: bool = False
+        self._mil_tracker: Any = None
+        self._weak_template_mask: np.ndarray | None = None
+        self._ncc_template: np.ndarray | None = None
+
     def init_from_bbox(
         self,
         work_bgr: np.ndarray,
@@ -356,11 +361,41 @@ class SegmenterTracker:
             ratio = hist_fg
 
         self.hist = cv2.normalize(ratio, None, 0, 255, cv2.NORM_MINMAX).astype(np.float32)
+
+        # Detect weak appearance (low saturation, low backproj, or weak ratio-hist signal)
+        init_backproj = cv2.calcBackProject([hsv], self.channels, self.hist, self.ranges, 1)
+        init_bp_score = (
+            float(np.mean(init_backproj[cleaned > 0])) / 255.0 if area > 0 else 0.0
+        )
+        ratio_peak = float(np.max(ratio)) if ratio.size > 0 else 0.0
+        self.is_weak = bool(
+            median_s < 40.0
+            or init_bp_score < 0.25
+            or fg_sum <= 0.0
+            or ratio_peak < 1.5
+        )
+
         self.last_mask = cleaned
         bx, by, b_w, b_h = cv2.boundingRect(cleaned)
         self.last_bbox_work = [bx, by, b_w, b_h]
         self.ref_area_work = float(area)
         self.last_good_area_work = float(area)
+
+        if self.is_weak:
+            self._weak_template_mask = cleaned[by : by + b_h, bx : bx + b_w].copy()
+            self._ncc_template = work_bgr[by : by + b_h, bx : bx + b_w].copy()
+            self._mil_tracker = None
+            if hasattr(cv2, "TrackerMIL_create"):
+                try:
+                    tracker = cv2.TrackerMIL_create()
+                    tracker.init(work_bgr, (int(bx), int(by), int(b_w), int(b_h)))
+                    self._mil_tracker = tracker
+                except cv2.error:
+                    self._mil_tracker = None
+        else:
+            self._mil_tracker = None
+            self._weak_template_mask = None
+            self._ncc_template = None
 
         # Reset velocity/teleport anchor when re-initializing from grounding
         geom = mask_geometry(cleaned, scale_x=scale_x, scale_y=scale_y)
@@ -396,6 +431,9 @@ class SegmenterTracker:
             return False
 
         self.consecutive_reground_not_found = 0
+        if self.is_weak:
+            self.init_from_bbox(work_bgr, bbox_norm, scale_x=scale_x, scale_y=scale_y)
+            return True
         if self.last_bbox_work is not None:
             h, w = work_bgr.shape[:2]
             x0, y0, x1, y1 = bbox_norm
@@ -419,6 +457,10 @@ class SegmenterTracker:
         self.velocity_px_s = [0.0, 0.0]
         self.last_good_ts_ms = None
         self.last_good_area_work = None
+        self.is_weak = False
+        self._mil_tracker = None
+        self._weak_template_mask = None
+        self._ncc_template = None
 
     def _predict_centroid_orig(self, dt_s: float) -> tuple[float, float] | None:
         if self.last_raw_centroid is None:
@@ -438,6 +480,10 @@ class SegmenterTracker:
         scale_y: float,
     ) -> tuple[bool, dict[str, Any] | None]:
         """Run one CamShift + back-projection propagation step and validate gates."""
+        if self.is_weak:
+            return self._propagate_weak(
+                work_bgr, hsv, backproj, timestamp_ms, scale_x, scale_y
+            )
         if self.last_bbox_work is None or self.hist is None:
             return False, None
 
@@ -519,19 +565,47 @@ class SegmenterTracker:
             if jump > MAX_JUMP_FRAC * orig_diag:
                 return False, None
 
-        # Good frame: update appearance model slowly (0.9 * hist + 0.1 * hist_new)
-        hist_new = cv2.calcHist([hsv], self.channels, cleaned, self.hist_size, self.ranges)
-        hist_new = cv2.normalize(hist_new, None, 0, 255, cv2.NORM_MINMAX).astype(np.float32)
-        self.hist = cv2.normalize(
-            0.9 * self.hist + 0.1 * hist_new, None, 0, 255, cv2.NORM_MINMAX
-        ).astype(np.float32)
+        return self._finalize_good_step(
+            cleaned=cleaned,
+            area_work=area_work,
+            geom=geom,
+            hsv=hsv,
+            raw_cx=raw_cx,
+            raw_cy=raw_cy,
+            dt_s=dt_s,
+            orig_w=orig_w,
+            orig_h=orig_h,
+            timestamp_ms=timestamp_ms,
+            update_hist=True,
+        )
+
+    def _finalize_good_step(
+        self,
+        cleaned: np.ndarray,
+        area_work: float,
+        geom: dict[str, Any],
+        hsv: np.ndarray,
+        raw_cx: float,
+        raw_cy: float,
+        dt_s: float,
+        orig_w: float,
+        orig_h: float,
+        timestamp_ms: float,
+        update_hist: bool,
+    ) -> tuple[bool, dict[str, Any]]:
+        """Update model, mask, bbox, and kinematics for a validated propagation step."""
+        if update_hist and self.hist is not None:
+            hist_new = cv2.calcHist([hsv], self.channels, cleaned, self.hist_size, self.ranges)
+            hist_new = cv2.normalize(hist_new, None, 0, 255, cv2.NORM_MINMAX).astype(np.float32)
+            self.hist = cv2.normalize(
+                0.9 * self.hist + 0.1 * hist_new, None, 0, 255, cv2.NORM_MINMAX
+            ).astype(np.float32)
 
         self.last_mask = cleaned
         nbx, nby, nbw, nbh = cv2.boundingRect(cleaned)
         self.last_bbox_work = [nbx, nby, nbw, nbh]
         self.last_good_area_work = area_work
 
-        # Temporal smoothing & kinematics (§4.5)
         if self.last_raw_centroid is not None:
             disp = math.hypot(
                 raw_cx - self.last_raw_centroid[0], raw_cy - self.last_raw_centroid[1]
@@ -569,6 +643,128 @@ class SegmenterTracker:
             round(self.velocity_px_s[1], 2),
         ]
         return True, geom
+
+    def _propagate_weak(
+        self,
+        work_bgr: np.ndarray,
+        hsv: np.ndarray,
+        backproj: np.ndarray,
+        timestamp_ms: float,
+        scale_x: float,
+        scale_y: float,
+    ) -> tuple[bool, dict[str, Any] | None]:
+        """Propagate weak-appearance track via TrackerMIL (or NCC fallback) without GrabCut."""
+        if self.last_bbox_work is None or self._weak_template_mask is None:
+            return False, None
+
+        h, w = work_bgr.shape[:2]
+        orig_w = w * scale_x
+        orig_h = h * scale_y
+        orig_diag = math.hypot(orig_w, orig_h)
+
+        dt_s = 0.0
+        if self.last_good_ts_ms is not None and timestamp_ms > self.last_good_ts_ms:
+            dt_s = (timestamp_ms - self.last_good_ts_ms) / 1000.0
+
+        pred_orig = self._predict_centroid_orig(dt_s)
+        pred_work: tuple[float, float] | None = None
+        if pred_orig is not None:
+            pred_work = (pred_orig[0] / scale_x, pred_orig[1] / scale_y)
+
+        nbx, nby, nbw, nbh = self.last_bbox_work
+        if self._mil_tracker is not None:
+            try:
+                ok, box = self._mil_tracker.update(work_bgr)
+            except cv2.error:
+                ok, box = False, (0, 0, 0, 0)
+            if not ok:
+                return False, None
+            nbx, nby, nbw, nbh = (
+                int(round(box[0])),
+                int(round(box[1])),
+                int(round(box[2])),
+                int(round(box[3])),
+            )
+        elif self._ncc_template is not None and self._ncc_template.size > 0:
+            th, tw = self._ncc_template.shape[:2]
+            bx, by, bw, bh = self.last_bbox_work
+            cx_win = pred_work[0] if pred_work is not None else bx + bw * 0.5
+            cy_win = pred_work[1] if pred_work is not None else by + bh * 0.5
+            win_w = max(tw + 8, int(round(bw * 1.8)))
+            win_h = max(th + 8, int(round(bh * 1.8)))
+            wx0 = max(0, int(round(cx_win - win_w * 0.5)))
+            wy0 = max(0, int(round(cy_win - win_h * 0.5)))
+            wx1 = min(w, wx0 + win_w)
+            wy1 = min(h, wy0 + win_h)
+            roi = work_bgr[wy0:wy1, wx0:wx1]
+            if roi.shape[0] < th or roi.shape[1] < tw:
+                return False, None
+            res = cv2.matchTemplate(roi, self._ncc_template, cv2.TM_CCOEFF_NORMED)
+            _, max_val, _, max_loc = cv2.minMaxLoc(res)
+            if max_val < 0.2:
+                return False, None
+            nbx = wx0 + int(max_loc[0])
+            nby = wy0 + int(max_loc[1])
+            nbw, nbh = tw, th
+        else:
+            return False, None
+
+        # Clamp box to frame bounds
+        nbx = max(0, min(w - 2, nbx))
+        nby = max(0, min(h - 2, nby))
+        nbw = max(2, min(w - nbx, nbw))
+        nbh = max(2, min(h - nby, nbh))
+
+        # Shift/scale last cleaned mask into the tracked box and run clean_mask
+        scaled_mask = cv2.resize(
+            self._weak_template_mask, (nbw, nbh), interpolation=cv2.INTER_NEAREST
+        )
+        raw_cand = np.zeros((h, w), dtype=np.uint8)
+        raw_cand[nby : nby + nbh, nbx : nbx + nbw] = scaled_mask
+        cleaned = clean_mask(raw_cand, prev_centroid=pred_work)
+        area_work = float(cv2.countNonZero(cleaned))
+
+        if area_work <= 0.0:
+            return False, None
+
+        frame_area_work = float(w * h)
+        if not (MIN_AREA_FRAC * frame_area_work <= area_work <= MAX_AREA_FRAC * frame_area_work):
+            return False, None
+
+        if self.last_good_area_work is not None and self.last_good_area_work > 0:
+            ratio = area_work / self.last_good_area_work
+            if ratio > MAX_AREA_RATIO_STEP or ratio < (1.0 / MAX_AREA_RATIO_STEP):
+                return False, None
+
+        iou = _bbox_iou([nbx, nby, nbw, nbh], self.last_bbox_work)
+        if iou < 0.5:
+            score = float(np.mean(backproj[cleaned > 0])) / 255.0
+            if score < 0.10:
+                return False, None
+
+        geom = mask_geometry(cleaned, scale_x=scale_x, scale_y=scale_y)
+        if geom["centroid_px"] is None:
+            return False, None
+
+        raw_cx, raw_cy = float(geom["centroid_px"][0]), float(geom["centroid_px"][1])
+        if pred_orig is not None and orig_diag > 0:
+            jump = math.hypot(raw_cx - pred_orig[0], raw_cy - pred_orig[1])
+            if jump > MAX_JUMP_FRAC * orig_diag:
+                return False, None
+
+        return self._finalize_good_step(
+            cleaned=cleaned,
+            area_work=area_work,
+            geom=geom,
+            hsv=hsv,
+            raw_cx=raw_cx,
+            raw_cy=raw_cy,
+            dt_s=dt_s,
+            orig_w=orig_w,
+            orig_h=orig_h,
+            timestamp_ms=timestamp_ms,
+            update_hist=False,
+        )
 
     def _global_search(
         self,
@@ -623,23 +819,28 @@ class SegmenterTracker:
         scale_y: float = 1.0,
         new_grounding_bbox: tuple[float, float, float, float] | None = None,
         init_frame_bgr: np.ndarray | None = None,
+        check_ref_area: bool | None = None,
     ) -> dict[str, Any]:
         """Advance tracking by one frame and return spatial metrics + status."""
         self._frame_counter += 1
 
+        just_grounded = False
         if new_grounding_bbox is not None:
             src_frame = init_frame_bgr if init_frame_bgr is not None else work_bgr
+            do_ref_check = (self.status == "LOST") if check_ref_area is None else check_ref_area
             ok_init = self.init_from_bbox(
                 src_frame,
                 new_grounding_bbox,
                 scale_x=scale_x,
                 scale_y=scale_y,
-                check_ref_area=(self.status == "LOST"),
+                check_ref_area=do_ref_check,
             )
-            if ok_init and self.status == "LOST":
-                self.status = "REACQUIRING"
-                self.confirm_count = 0
-                self.miss_count = 0
+            if ok_init:
+                just_grounded = True
+                if self.status in ("LOST", "REACQUIRING"):
+                    self.status = "REACQUIRING"
+                    self.confirm_count = 0
+                    self.miss_count = 0
 
         if self.hist is None:
             return self._empty_result()
@@ -671,11 +872,17 @@ class SegmenterTracker:
                     self.status = "TRACKING"
                 geom["status"] = self.status
                 return geom
-            else:
-                self.miss_count += 1
-                if self.miss_count >= LOST_AFTER_MISSES:
-                    self._enter_lost()
-                return self._empty_result()
+            if just_grounded and self.last_mask is not None:
+                init_geom = mask_geometry(self.last_mask, scale_x=scale_x, scale_y=scale_y)
+                init_geom["status"] = "REACQUIRING"
+                init_geom["displacement_px"] = 0.0
+                init_geom["velocity_px_s"] = [0.0, 0.0]
+                init_geom["centroid_raw_px"] = init_geom["centroid_px"]
+                return init_geom
+            self.miss_count += 1
+            if self.miss_count >= LOST_AFTER_MISSES:
+                self._enter_lost()
+            return self._empty_result()
 
         # TRACKING
         if good and geom is not None:
