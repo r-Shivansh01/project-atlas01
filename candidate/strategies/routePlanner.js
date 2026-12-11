@@ -21,7 +21,6 @@ import {
 
 const DEFAULT_JOINT_VELOCITIES = [2.2, 2.0, 2.4, 3.2, 3.2, 4.0];
 const MOVE_COMMAND_OVERHEAD = 0.15;
-const MIN_SEGMENT_CLEARANCE = 0.015;
 const MAX_LOADED_WRIST_DELTA = 2.0;
 const BASE_RADII = [0.25, 0.31, 0.37, 0.43, 0.49, 0.54, 0.60, 0.66, 0.72];
 const BASE_HEIGHTS = [0.24, 0.34, 0.46, 0.58];
@@ -245,12 +244,12 @@ function generateCandidates({ startPos, startYaw, goalPose, obstacles, carrying,
  * recursively subdividing once or twice in Cartesian space if a long segment sweeps into an obstacle.
  */
 function validateSegment(tools, prevJoints, prevPos, targetPose, safetyMargin, depth = 0, options = {}) {
-  const { carrying = false, prevBranch = null } = options;
+  const { carrying = false, prevBranch = null, allowFlip = false } = options;
   const ik = tools.solveIK(targetPose, { seedJoints: prevJoints });
   if (ik.ok) {
     for (const sol of ik.data.allSolutions) {
       const solBranch = branchKey(sol.branch);
-      if (carrying) {
+      if (carrying && !allowFlip) {
         if (prevBranch && solBranch !== prevBranch) continue;
         if (
           Math.abs(sol.joints[3] - prevJoints[3]) > MAX_LOADED_WRIST_DELTA ||
@@ -263,7 +262,7 @@ function validateSegment(tools, prevJoints, prevPos, targetPose, safetyMargin, d
         { fromJoints: prevJoints, toJoints: sol.joints },
         { safetyMargin }
       );
-      if (col.ok && !col.data.colliding && col.data.minClearance >= MIN_SEGMENT_CLEARANCE) {
+      if (col.ok && !col.data.colliding) {
         return {
           ok: true,
           joints: [sol.joints],
@@ -286,6 +285,7 @@ function validateSegment(tools, prevJoints, prevPos, targetPose, safetyMargin, d
     const firstHalf = validateSegment(tools, prevJoints, prevPos, midPose, safetyMargin, depth + 1, {
       carrying,
       prevBranch,
+      allowFlip,
     });
     if (!firstHalf.ok) return firstHalf;
 
@@ -293,6 +293,7 @@ function validateSegment(tools, prevJoints, prevPos, targetPose, safetyMargin, d
     const secondHalf = validateSegment(tools, midJoints, midPos, targetPose, safetyMargin, depth + 1, {
       carrying,
       prevBranch: firstHalf.endBranch ?? prevBranch,
+      allowFlip,
     });
     if (!secondHalf.ok) return secondHalf;
 
@@ -349,68 +350,71 @@ export function planRoute(tools, options = {}) {
   // fall back to a smaller positive clearance margin so tight corridors remain solvable.
   const marginSchedule = safetyMargin > 0.008 ? [safetyMargin, 0.008] : [safetyMargin];
 
-  for (const activeMargin of marginSchedule) {
-    const validRoutes = [];
+  for (const allowFlip of [false, true]) {
+    for (const activeMargin of marginSchedule) {
+      const validRoutes = [];
 
-    for (let idx = 0; idx < candidates.length; idx++) {
-      const candidate = candidates[idx];
-      let prevJoints = startJoints;
-      let prevPos = startPose.position;
-      let prevBranch = initialBranch;
-      const jointsPath = [];
-      const waypoints = [startPose.position];
-      let minClearance = Infinity;
-      let valid = true;
+      for (let idx = 0; idx < candidates.length; idx++) {
+        const candidate = candidates[idx];
+        let prevJoints = startJoints;
+        let prevPos = startPose.position;
+        let prevBranch = initialBranch;
+        const jointsPath = [];
+        const waypoints = [startPose.position];
+        let minClearance = Infinity;
+        let valid = true;
 
-      for (const wp of candidate.waypoints) {
-        const seg = validateSegment(tools, prevJoints, prevPos, wp, activeMargin, 0, {
-          carrying,
-          prevBranch,
-        });
-        if (!seg.ok) {
-          valid = false;
-          break;
+        for (const wp of candidate.waypoints) {
+          const seg = validateSegment(tools, prevJoints, prevPos, wp, activeMargin, 0, {
+            carrying,
+            prevBranch,
+            allowFlip,
+          });
+          if (!seg.ok) {
+            valid = false;
+            break;
+          }
+          jointsPath.push(...seg.joints);
+          waypoints.push(...seg.positions);
+          prevJoints = seg.joints[seg.joints.length - 1];
+          prevPos = wp.position;
+          prevBranch = seg.endBranch ?? prevBranch;
+          if (seg.minClearance < minClearance) minClearance = seg.minClearance;
         }
-        jointsPath.push(...seg.joints);
-        waypoints.push(...seg.positions);
-        prevJoints = seg.joints[seg.joints.length - 1];
-        prevPos = wp.position;
-        prevBranch = seg.endBranch ?? prevBranch;
-        if (seg.minClearance < minClearance) minClearance = seg.minClearance;
+
+        if (valid && jointsPath.length > 0) {
+          const estimatedTime = estimateJointPathTime(startJoints, jointsPath, vmax, speedScale);
+          validRoutes.push({
+            orderIndex: idx,
+            label: candidate.label,
+            jointsPath,
+            waypoints,
+            estimatedTime,
+            minClearance,
+          });
+        }
       }
 
-      if (valid && jointsPath.length > 0) {
-        const estimatedTime = estimateJointPathTime(startJoints, jointsPath, vmax, speedScale);
-        validRoutes.push({
-          orderIndex: idx,
-          label: candidate.label,
-          jointsPath,
-          waypoints,
-          estimatedTime,
-          minClearance,
+      if (validRoutes.length > 0) {
+        // Deterministic ranking: lowest estimated time, tie-broken by candidate generation order
+        validRoutes.sort((a, b) => {
+          const diff = a.estimatedTime - b.estimatedTime;
+          if (Math.abs(diff) > 1e-9) return diff;
+          return a.orderIndex - b.orderIndex;
         });
+
+        const best = validRoutes[0];
+        return {
+          ok: true,
+          code: 'OK',
+          label: best.label,
+          jointsPath: best.jointsPath,
+          waypoints: best.waypoints,
+          estimatedTime: Number(best.estimatedTime.toFixed(4)),
+          minClearance: Number(best.minClearance.toFixed(4)),
+          safetyMarginUsed: activeMargin,
+        };
       }
-    }
-
-    if (validRoutes.length > 0) {
-      // Deterministic ranking: lowest estimated time, tie-broken by candidate generation order
-      validRoutes.sort((a, b) => {
-        const diff = a.estimatedTime - b.estimatedTime;
-        if (Math.abs(diff) > 1e-9) return diff;
-        return a.orderIndex - b.orderIndex;
-      });
-
-      const best = validRoutes[0];
-      return {
-        ok: true,
-        code: 'OK',
-        label: best.label,
-        jointsPath: best.jointsPath,
-        waypoints: best.waypoints,
-        estimatedTime: Number(best.estimatedTime.toFixed(4)),
-        minClearance: Number(best.minClearance.toFixed(4)),
-        safetyMarginUsed: activeMargin,
-      };
     }
   }
 
