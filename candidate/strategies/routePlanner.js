@@ -14,15 +14,22 @@ import {
   cartesianToPolar,
   clampSpeedScale,
   distance3D,
-  getCorridorObstacleTop,
   getObstacleBounds,
+  pointToSegmentDistanceXY,
   polarToCartesian,
 } from './geometry.js';
 
 const DEFAULT_JOINT_VELOCITIES = [2.2, 2.0, 2.4, 3.2, 3.2, 4.0];
 const MOVE_COMMAND_OVERHEAD = 0.15;
+const MIN_SEGMENT_CLEARANCE = 0.015;
+const MAX_LOADED_WRIST_DELTA = 2.0;
 const BASE_RADII = [0.25, 0.31, 0.37, 0.43, 0.49, 0.54, 0.60, 0.66, 0.72];
 const BASE_HEIGHTS = [0.24, 0.34, 0.46, 0.58];
+
+function branchKey(branch) {
+  if (!branch) return null;
+  return `${branch.shoulder}/${branch.elbow}/${branch.wrist}`;
+}
 
 function normalizeAngle(theta) {
   let a = ((theta + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
@@ -118,30 +125,81 @@ function generateCandidates({ startPos, startYaw, goalPose, obstacles, carrying,
     waypoints: [goalPose],
   });
 
-  // 2. Overhead route(s) derived from corridor obstacle heights
-  const corridorTop = getCorridorObstacleTop(obstacles, startPos, goalPos, 0.18);
+  // 2. Overhead and corridor-height route(s) derived from obstacles intersecting the transfer corridor
+  const corridorBounds = [];
+  for (const obs of obstacles) {
+    const b = getObstacleBounds(obs);
+    const dist = pointToSegmentDistanceXY(b.center, startPos, goalPos);
+    if (dist - b.radiusXY <= 0.18) {
+      corridorBounds.push(b);
+    }
+  }
+
   const boxHang = carrying ? boxHeight * 0.5 : 0;
-  if (corridorTop > 0) {
-    const clearances = [0.04, 0.08, 0.12];
+  if (corridorBounds.length > 0) {
+    let maxCorridorTop = 0;
+    const rawZ = [];
+    for (const b of corridorBounds) {
+      if (b.topZ > maxCorridorTop) maxCorridorTop = b.topZ;
+      for (const extra of [0.02, 0.04, 0.08]) {
+        rawZ.push(b.topZ + boxHang + safetyMargin + extra);
+      }
+      if (b.bottomZ > 0.20) {
+        for (const extra of [0.02, 0.04]) {
+          rawZ.push(b.bottomZ - boxHang - safetyMargin - extra);
+        }
+      }
+    }
+    // Mid-gap heights between lower obstacle tops and upper obstacle bottoms
+    for (const bLow of corridorBounds) {
+      for (const bHigh of corridorBounds) {
+        if (bHigh.bottomZ - bLow.topZ > boxHeight + 0.04) {
+          rawZ.push(0.5 * ((bLow.topZ + boxHang) + (bHigh.bottomZ - boxHang)));
+        }
+      }
+    }
+
+    const sortedZ = rawZ
+      .filter((z) => Number.isFinite(z) && z >= 0.16 && z <= 0.95)
+      .sort((a, b) => a - b);
+    const corridorHeights = [];
+    for (const z of sortedZ) {
+      if (corridorHeights.length === 0 || Math.abs(z - corridorHeights[corridorHeights.length - 1]) >= 0.025) {
+        corridorHeights.push(Number(z.toFixed(3)));
+      }
+    }
+
     const midX = (startPos[0] + goalPos[0]) * 0.5;
     const midY = (startPos[1] + goalPos[1]) * 0.5;
     const midYaw = (startYaw + goalYaw) * 0.5;
 
-    for (const extraMargin of clearances) {
-      const zOver = Number((corridorTop + boxHang + safetyMargin + extraMargin).toFixed(3));
-      if (zOver > 0.95) continue;
-      const wps = [];
-      if (zOver > startPos[2] + 0.02) {
-        wps.push({ position: [startPos[0], startPos[1], zOver], yaw: startYaw });
+    for (const zCor of corridorHeights) {
+      const tag = zCor > maxCorridorTop ? 'overhead' : 'corridor';
+      const wpsWithMid = [];
+      const wpsDirectCross = [];
+      if (Math.abs(zCor - startPos[2]) > 0.02) {
+        const liftWp = { position: [startPos[0], startPos[1], zCor], yaw: startYaw };
+        wpsWithMid.push(liftWp);
+        wpsDirectCross.push(liftWp);
       }
-      wps.push({ position: [midX, midY, zOver], yaw: midYaw });
-      if (zOver > goalPos[2] + 0.02) {
-        wps.push({ position: [goalPos[0], goalPos[1], zOver], yaw: goalYaw });
+      wpsWithMid.push({ position: [midX, midY, zCor], yaw: midYaw });
+      if (Math.abs(zCor - goalPos[2]) > 0.02) {
+        const lowerWp = { position: [goalPos[0], goalPos[1], zCor], yaw: goalYaw };
+        wpsWithMid.push(lowerWp);
+        wpsDirectCross.push(lowerWp);
       }
-      wps.push(goalPose);
+      wpsWithMid.push(goalPose);
+      wpsDirectCross.push(goalPose);
+
+      if (wpsDirectCross.length >= 2) {
+        candidates.push({
+          label: `${tag} z=${zCor.toFixed(2)}`,
+          waypoints: wpsDirectCross,
+        });
+      }
       candidates.push({
-        label: `overhead z=${zOver.toFixed(2)}`,
-        waypoints: wps,
+        label: `${tag} z=${zCor.toFixed(2)} (via mid)`,
+        waypoints: wpsWithMid,
       });
     }
   }
@@ -186,20 +244,32 @@ function generateCandidates({ startPos, startYaw, goalPose, obstacles, carrying,
  * Try to connect `prevJoints` (at `prevPos`) to `targetPose` using IK branch selection,
  * recursively subdividing once or twice in Cartesian space if a long segment sweeps into an obstacle.
  */
-function validateSegment(tools, prevJoints, prevPos, targetPose, safetyMargin, depth = 0) {
+function validateSegment(tools, prevJoints, prevPos, targetPose, safetyMargin, depth = 0, options = {}) {
+  const { carrying = false, prevBranch = null } = options;
   const ik = tools.solveIK(targetPose, { seedJoints: prevJoints });
   if (ik.ok) {
     for (const sol of ik.data.allSolutions) {
+      const solBranch = branchKey(sol.branch);
+      if (carrying) {
+        if (prevBranch && solBranch !== prevBranch) continue;
+        if (
+          Math.abs(sol.joints[3] - prevJoints[3]) > MAX_LOADED_WRIST_DELTA ||
+          Math.abs(sol.joints[5] - prevJoints[5]) > MAX_LOADED_WRIST_DELTA
+        ) {
+          continue;
+        }
+      }
       const col = tools.checkCollision(
         { fromJoints: prevJoints, toJoints: sol.joints },
         { safetyMargin }
       );
-      if (col.ok && !col.data.colliding) {
+      if (col.ok && !col.data.colliding && col.data.minClearance >= MIN_SEGMENT_CLEARANCE) {
         return {
           ok: true,
           joints: [sol.joints],
           positions: [targetPose.position],
           minClearance: col.data.minClearance,
+          endBranch: solBranch,
         };
       }
     }
@@ -213,11 +283,17 @@ function validateSegment(tools, prevJoints, prevPos, targetPose, safetyMargin, d
       (prevPos[2] + targetPose.position[2]) * 0.5,
     ];
     const midPose = { position: midPos, yaw: targetPose.yaw ?? 0 };
-    const firstHalf = validateSegment(tools, prevJoints, prevPos, midPose, safetyMargin, depth + 1);
+    const firstHalf = validateSegment(tools, prevJoints, prevPos, midPose, safetyMargin, depth + 1, {
+      carrying,
+      prevBranch,
+    });
     if (!firstHalf.ok) return firstHalf;
 
     const midJoints = firstHalf.joints[firstHalf.joints.length - 1];
-    const secondHalf = validateSegment(tools, midJoints, midPos, targetPose, safetyMargin, depth + 1);
+    const secondHalf = validateSegment(tools, midJoints, midPos, targetPose, safetyMargin, depth + 1, {
+      carrying,
+      prevBranch: firstHalf.endBranch ?? prevBranch,
+    });
     if (!secondHalf.ok) return secondHalf;
 
     return {
@@ -225,6 +301,7 @@ function validateSegment(tools, prevJoints, prevPos, targetPose, safetyMargin, d
       joints: [...firstHalf.joints, ...secondHalf.joints],
       positions: [...firstHalf.positions, ...secondHalf.positions],
       minClearance: Math.min(firstHalf.minClearance, secondHalf.minClearance),
+      endBranch: secondHalf.endBranch ?? firstHalf.endBranch,
     };
   }
 
@@ -249,6 +326,15 @@ export function planRoute(tools, options = {}) {
   const startYaw = startPose.yaw ?? goalPose.yaw ?? 0;
   const vmax = getJointMaxVelocities(tools);
 
+  const fkStart = tools.computeFK(startJoints);
+  const startIk = fkStart.ok
+    ? tools.solveIK(
+        { position: fkStart.data.tcp.position, orientation: fkStart.data.tcp.orientation },
+        { seedJoints: startJoints }
+      )
+    : null;
+  const initialBranch = startIk?.ok ? branchKey(startIk.data.branch) : null;
+
   const candidates = generateCandidates({
     startPos: startPose.position,
     startYaw,
@@ -270,13 +356,17 @@ export function planRoute(tools, options = {}) {
       const candidate = candidates[idx];
       let prevJoints = startJoints;
       let prevPos = startPose.position;
+      let prevBranch = initialBranch;
       const jointsPath = [];
       const waypoints = [startPose.position];
       let minClearance = Infinity;
       let valid = true;
 
       for (const wp of candidate.waypoints) {
-        const seg = validateSegment(tools, prevJoints, prevPos, wp, activeMargin, 0);
+        const seg = validateSegment(tools, prevJoints, prevPos, wp, activeMargin, 0, {
+          carrying,
+          prevBranch,
+        });
         if (!seg.ok) {
           valid = false;
           break;
@@ -285,6 +375,7 @@ export function planRoute(tools, options = {}) {
         waypoints.push(...seg.positions);
         prevJoints = seg.joints[seg.joints.length - 1];
         prevPos = wp.position;
+        prevBranch = seg.endBranch ?? prevBranch;
         if (seg.minClearance < minClearance) minClearance = seg.minClearance;
       }
 

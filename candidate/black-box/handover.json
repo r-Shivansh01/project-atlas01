@@ -1,0 +1,222 @@
+[
+  {
+    "id": "C-01",
+    "source": "01_shift_alpha_log.md",
+    "claim": "ATLAS-6R tool offset dTool is 0.14 m from wrist center to TCP.",
+    "status": "verified",
+    "evidence": "Confirmed ROBOT_MODEL.dimensions.dTool === 0.14 in packages/robot-model/index.js#L34.",
+    "citations": ["01_shift_alpha_log.md", "packages/robot-model/index.js#L34"],
+    "supersededBy": null,
+    "scenarios": ["baseline", "obstacle_barrier", "obstacle_pillar_shifted", "obstacle_inner_block", "efficiency_corridor", "soak_test_fault"],
+    "tags": ["kinematics", "limits", "dimensions"]
+  },
+  {
+    "id": "C-02",
+    "source": "01_shift_alpha_log.md",
+    "claim": "EM-01 height is 0.08 m and collision checks include the carried module OBB, so TCP must clear obstacle tops by at least 0.04 m (half height) plus safety margin.",
+    "status": "verified",
+    "evidence": "Confirmed EM-01 size [0.07, 0.07, 0.08] in scenarios/public/*.json and carried OBB collision check via buildCarriedObjectOBB in packages/collision-engine/index.js#L559-L608.",
+    "citations": ["01_shift_alpha_log.md", "packages/collision-engine/index.js#L559-L608", "docs/API_AND_ROBOT.md"],
+    "supersededBy": null,
+    "scenarios": ["obstacle_barrier", "efficiency_corridor", "soak_test_fault"],
+    "tags": ["collision", "geometry", "clearance"]
+  },
+  {
+    "id": "C-03",
+    "source": "01_shift_alpha_log.md",
+    "claim": "baffle_main top height is 0.28 m, so lifting TCP to z = 0.36 m is always enough to fly over any central barrier.",
+    "status": "outdated",
+    "evidence": "Superseded by MC-412 which upgraded the central barrier to 0.42 m (equipment_barrier in obstacle_barrier.json, baffle_upgraded in soak_test_fault.json); obstacle_inner_block.json has a 0.48 m rack and obstacle_pillar_shifted.json has a 0.88 m column. At TCP z = 0.36 m, carried box bottom (0.32 m) hits 0.42 m barriers.",
+    "citations": ["01_shift_alpha_log.md", "04_maintenance_change_order.txt (MC-412)", "scenarios/public/obstacle_barrier.json", "scenarios/public/soak_test_fault.json"],
+    "supersededBy": "MC-412",
+    "scenarios": ["obstacle_barrier", "soak_test_fault", "obstacle_inner_block", "obstacle_pillar_shifted"],
+    "tags": ["obstacles", "clearance", "outdated"]
+  },
+  {
+    "id": "C-04",
+    "source": "01_shift_alpha_log.md",
+    "claim": "Releasing EM-01 more than 45 mm above the supporting surface triggers UNSAFE_DROP_HEIGHT.",
+    "status": "verified",
+    "evidence": "Confirmed dropHeight > 0.045 returns UNSAFE_DROP_HEIGHT and increments constraintViolationCount in packages/simulation-engine/index.js#L1015-L1029.",
+    "citations": ["01_shift_alpha_log.md", "packages/simulation-engine/index.js#L1015-L1029", "docs/API_AND_ROBOT.md"],
+    "supersededBy": null,
+    "scenarios": ["baseline", "soak_test_fault"],
+    "tags": ["gripper", "safety", "release"]
+  },
+  {
+    "id": "C-05",
+    "source": "02_experiment_speed_cap.json (REC-02)",
+    "claim": "Commanding speedScale = 1.2 fails immediately with SPEED_LIMIT_EXCEEDED.",
+    "status": "verified",
+    "evidence": "Confirmed speedScale > ROBOT_MODEL.timing.maxSpeedScale returns SPEED_LIMIT_EXCEEDED in packages/simulation-engine/index.js#L557-L562 and reproduced in sim (speedScale=1.2 -> SPEED_LIMIT_EXCEEDED: Invalid speedScale 1.2; must be within [0.05, 1].).",
+    "citations": ["02_experiment_speed_cap.json (REC-02)", "packages/simulation-engine/index.js#L557-L562,L708-L713"],
+    "supersededBy": null,
+    "scenarios": ["baseline"],
+    "tags": ["speed", "limits"]
+  },
+  {
+    "id": "C-06",
+    "source": "02_experiment_speed_cap.json (REC-02)",
+    "claim": "Safe maximum speedScale is 0.80; exceeding 0.80 causes command rejection.",
+    "status": "false",
+    "evidence": "Contradicted by ROBOT_MODEL.timing.maxSpeedScale = 1.0 (packages/robot-model/index.js#L112), packages/simulation-engine/index.js#L557, docs/API_AND_ROBOT.md ([0.05, 1.0]), REC-02's own error text ([0.05, 1]), and direct sim test (speedScale=1.0 -> OK).",
+    "citations": ["02_experiment_speed_cap.json (REC-02)", "packages/robot-model/index.js#L112", "packages/simulation-engine/index.js#L557", "docs/API_AND_ROBOT.md"],
+    "supersededBy": null,
+    "scenarios": ["baseline", "efficiency_corridor"],
+    "tags": ["speed", "limits", "false"]
+  },
+  {
+    "id": "C-07",
+    "source": "03_experiment_ik_flip.md (REC-03)",
+    "claim": "Without seedJoints, solveIK defaults to ROBOT_MODEL.homeJoints and sorts all valid branches by jointSpaceDistance(branch, seedJoints).",
+    "status": "verified",
+    "evidence": "Confirmed seed fallback to ROBOT_MODEL.homeJoints at packages/kinematics/index.js#L393-L395 and sorting by distanceFromSeed at packages/kinematics/index.js#L537.",
+    "citations": ["03_experiment_ik_flip.md (REC-03)", "packages/kinematics/index.js#L393-L395,L537"],
+    "supersededBy": null,
+    "scenarios": ["obstacle_pillar_shifted", "efficiency_corridor"],
+    "tags": ["kinematics", "ik"]
+  },
+  {
+    "id": "C-08",
+    "source": "03_experiment_ik_flip.md (REC-03)",
+    "claim": "Passing { seedJoints: prevJoints } keeps IK branch continuity and avoids unforced ~180 deg J4/J6 flips when the nearest branch is collision-free (REC-03 reports ~1.1 rad reduction on obstacle_pillar_shifted seed 42).",
+    "status": "verified",
+    "evidence": "Mechanism verified in packages/kinematics/index.js#L537 and implemented in candidate/strategies/routePlanner.js#L190. Note: REC-03's ~1.1 rad reduction on obstacle_pillar_shifted (seed 42) is reported in 03_experiment_ik_flip.md, not locally reproduced.",
+    "citations": ["03_experiment_ik_flip.md (REC-03)", "packages/kinematics/index.js#L537", "candidate/strategies/routePlanner.js#L190"],
+    "supersededBy": null,
+    "scenarios": ["obstacle_pillar_shifted"],
+    "tags": ["kinematics", "ik", "efficiency"]
+  },
+  {
+    "id": "F-01",
+    "source": "Own experiment (efficiency_corridor seed 100)",
+    "claim": "Passing seedJoints alone does NOT prevent a 180 deg J4 wrist flip when the nearest IK branch collides, because validateSegment falls back through allSolutions.",
+    "status": "contradicted/incomplete",
+    "evidence": "On efficiency_corridor (seed 100) transfer step 6 ([0.5,-0.34,0.265] -> [0.5,0.34,0.265]), even with seedJoints = prevJoints, the nearest branch (front/up/positive) collided with lower_baffle (minClearance = -0.00506 m at margin 0.02), so validateSegment (candidate/strategies/routePlanner.js#L192-L205) fell back to front/up/negative: J4 flipped 3.1416 rad, J5 moved 1.9291 rad, J6 moved 1.9472 rad (8.2122 rad total on step 6, 0.2 mm minObservedClearance). Qualifies/contradicts any assumption from REC-03 that seedJoints alone guarantees flip-free trajectories.",
+    "citations": ["03_experiment_ik_flip.md (REC-03)", "candidate/strategies/routePlanner.js#L190-L205", "scenarios/public/efficiency_corridor.json"],
+    "supersededBy": null,
+    "scenarios": ["efficiency_corridor"],
+    "tags": ["kinematics", "ik", "contradiction", "efficiency"]
+  },
+  {
+    "id": "C-09",
+    "source": "04_maintenance_change_order.txt (MC-412)",
+    "claim": "Central partition upgraded from 0.28 m to 0.42 m barrier; Shift Alpha's z = 0.36 m clearance figure is obsolete.",
+    "status": "verified",
+    "evidence": "Confirmed 0.42 m central barriers in scenarios/public/obstacle_barrier.json (equipment_barrier, size [0.22,0.08,0.42]) and scenarios/public/soak_test_fault.json (baffle_upgraded, size [0.22,0.08,0.42]). (efficiency_corridor.json separately pairs a 0.28 m lower_baffle with a 0.62 m-bottom overhead_duct.)",
+    "citations": ["04_maintenance_change_order.txt (MC-412)", "scenarios/public/obstacle_barrier.json", "scenarios/public/soak_test_fault.json"],
+    "supersededBy": null,
+    "scenarios": ["obstacle_barrier", "soak_test_fault"],
+    "tags": ["obstacles", "workcell", "clearance"]
+  },
+  {
+    "id": "C-10",
+    "source": "04_maintenance_change_order.txt (MC-412)",
+    "claim": "Processing Station B shifted +40 mm along +Y and bounded sensor uncertainty is active on unheld scans (MC-412 quotes <= 0.012 m).",
+    "status": "verified",
+    "evidence": "Confirmed Station B shifted from y=0.34 (baseline.json) to y=0.38 (soak_test_fault.json). Actual engine bound in soak_test_fault.json and packages/simulation-engine/index.js#L178-L191,L391-L397 is <= 0.010 m XY (maxPositionError: 0.010) + <= 0.0025 m Z (min(maxPos*0.25, 0.0025)), applied only when !obj.held; MC-412's 12 mm is a loose upper bound.",
+    "citations": ["04_maintenance_change_order.txt (MC-412)", "scenarios/public/soak_test_fault.json", "packages/simulation-engine/index.js#L178-L191,L391-L397"],
+    "supersededBy": null,
+    "scenarios": ["soak_test_fault"],
+    "tags": ["workcell", "sensor-noise"]
+  },
+  {
+    "id": "C-11",
+    "source": "04_maintenance_change_order.txt (MC-412)",
+    "claim": "ROBOT_MODEL.gripper.graspRadiusXY is 0.032 m, so bounded sensor offset stays inside grasp capture zone only if controller adds no extra XY error or yaw misalignment.",
+    "status": "verified",
+    "evidence": "Confirmed graspRadiusXY === 0.032 in packages/robot-model/index.js#L97 and capture check (dxy <= 0.032, dz <= 0.028, cos >= 0.94) in packages/simulation-engine/index.js#L881-L914. Actual engine noise bound is <= 0.010 m XY + <= 0.0025 m Z (MC-412's 12 mm is a loose upper bound).",
+    "citations": ["04_maintenance_change_order.txt (MC-412)", "packages/robot-model/index.js#L97", "packages/simulation-engine/index.js#L881-L914"],
+    "supersededBy": null,
+    "scenarios": ["soak_test_fault"],
+    "tags": ["gripper", "sensor-noise", "limits"]
+  },
+  {
+    "id": "C-12",
+    "source": "04_maintenance_change_order.txt (MC-412)",
+    "claim": "Station A experiences intermittent first-attempt GRIPPER_SLIP_FAULT during soak tests; controller must inspect gripper state and recover cleanly.",
+    "status": "verified",
+    "evidence": "Confirmed GRIPPER_SLIP_FAULT triggers when graspAttempts <= gripperSlipAttempts in packages/simulation-engine/index.js#L917-L935 (gripperSlipAttempts: 1 in scenarios/public/soak_test_fault.json).",
+    "citations": ["04_maintenance_change_order.txt (MC-412)", "packages/simulation-engine/index.js#L917-L935", "scenarios/public/soak_test_fault.json"],
+    "supersededBy": null,
+    "scenarios": ["soak_test_fault"],
+    "tags": ["gripper", "fault-recovery"]
+  },
+  {
+    "id": "C-13",
+    "source": "04_maintenance_change_order.txt (MC-412)",
+    "claim": "GRIPPER_SLIP_FAULT recovery is NOT YET IMPLEMENTED in candidate/controller/missionController.js.",
+    "status": "outdated",
+    "evidence": "Was accurate at MC-412 timestamp (2026-12-09 06:00), but superseded by Level 1 controller implementation: candidate/controller/missionController.js#L131-L139 and candidate/strategies/grasp.js (graspWithRetry) now detect GRIPPER_SLIP_FAULT / inspectGripper(), open jaws, lift 25 mm, re-descend, and retry (passes soak_test_fault seed 77 with graspAttempts=2).",
+    "citations": ["04_maintenance_change_order.txt (MC-412)", "candidate/controller/missionController.js#L131-L139", "candidate/strategies/grasp.js"],
+    "supersededBy": "candidate/controller/missionController.js + candidate/strategies/grasp.js",
+    "scenarios": ["soak_test_fault"],
+    "tags": ["controller", "fault-recovery", "outdated"]
+  },
+  {
+    "id": "C-14",
+    "source": "05_shift_beta_contradiction.md",
+    "claim": "Station A closeGripper() failure was caused by IK inaccuracy or object outside grasp envelope, requiring a rewrite of packages/kinematics/index.js.",
+    "status": "false",
+    "evidence": "Contradicted by 06_raw_fault_trace.json (REC-06) showing code GRIPPER_SLIP_FAULT on attempt #1 and dXY=9.4 mm (well inside 32 mm graspRadiusXY) on attempt #2, and by packages/simulation-engine/index.js#L917-L935. Also packages/ must never be modified (AGENTS.md).",
+    "citations": ["05_shift_beta_contradiction.md", "06_raw_fault_trace.json (REC-06)", "packages/simulation-engine/index.js#L917-L935", "AGENTS.md"],
+    "supersededBy": null,
+    "scenarios": ["soak_test_fault"],
+    "tags": ["ik", "gripper", "fault-recovery", "false"]
+  },
+  {
+    "id": "C-15",
+    "source": "05_shift_beta_contradiction.md",
+    "claim": "Never set speedScale above 0.80.",
+    "status": "false",
+    "evidence": "Contradicted by ROBOT_MODEL.timing.maxSpeedScale = 1.0 (packages/robot-model/index.js#L112), packages/simulation-engine/index.js#L557, and direct sim check (speedScale=1.0 -> OK).",
+    "citations": ["05_shift_beta_contradiction.md", "packages/robot-model/index.js#L112", "packages/simulation-engine/index.js#L557"],
+    "supersededBy": null,
+    "scenarios": ["baseline", "efficiency_corridor"],
+    "tags": ["speed", "limits", "false"]
+  },
+  {
+    "id": "C-16",
+    "source": "06_raw_fault_trace.json (REC-06)",
+    "claim": "In soak_test_station_a (seed 77), attempt #1 closeGripper() returned GRIPPER_SLIP_FAULT, then openGripper() + attempt #2 succeeded (dXY=9.4mm, dZ=0.0mm, quality=0.853), proving IK was accurate without modifying packages/kinematics/index.js.",
+    "status": "verified",
+    "evidence": "Consistent with engine logic in packages/simulation-engine/index.js#L917-L959 (GRIPPER_SLIP_FAULT fires on graspAttempts <= gripperSlipAttempts and clears on subsequent attempt). Note: our local soak_test_fault seed 77 run also hit attempt-1 GRIPPER_SLIP_FAULT and succeeded on attempt #2, with dXY=2.1mm, dZ=1.0mm, quality=0.968 (different scenario/offset from REC-06's soak_test_station_a trace).",
+    "citations": ["06_raw_fault_trace.json (REC-06)", "packages/simulation-engine/index.js#L917-L959", "scenarios/public/soak_test_fault.json"],
+    "supersededBy": null,
+    "scenarios": ["soak_test_fault"],
+    "tags": ["fault-recovery", "trace", "soak_test_fault"]
+  },
+  {
+    "id": "C-17",
+    "source": "07_open_questions.md (REC-07)",
+    "claim": "Open question 1: Does missionController.js detect GRIPPER_SLIP_FAULT / inspectGripper().data.holdingObjectId and retry (openGripper -> closeGripper)?",
+    "status": "resolved",
+    "evidence": "Resolved: candidate/controller/missionController.js#L131-L139 calls graspWithRetry in candidate/strategies/grasp.js, which checks closeGripper().ok / GRIPPER_SLIP_FAULT and inspectGripper().data.holdingObjectId, calls openGripper(), lifts 25 mm linearly, re-descends, and retries up to 3 attempts. Verified passing on soak_test_fault seed 77 (graspAttempts=2) and 3/3 seeds (100..102).",
+    "citations": ["07_open_questions.md (REC-07)", "candidate/controller/missionController.js#L131-L139", "candidate/strategies/grasp.js"],
+    "supersededBy": null,
+    "scenarios": ["soak_test_fault"],
+    "tags": ["fault-recovery", "controller", "resolved"]
+  },
+  {
+    "id": "C-18",
+    "source": "07_open_questions.md (REC-07)",
+    "claim": "Open question 2: Under <= 10 mm XY sensor noise, does placing TCP at destination.position stay within 0.025 m tolerance across seeds?",
+    "status": "resolved",
+    "evidence": "Resolved: naive TCP placement without compensation would err by up to ~10 mm XY (within 25 mm tolerance if zero controller error is added), whereas reading getObjectPose(targetId) after grasping (when obj.held === true disables noise in packages/simulation-engine/index.js#L393-L396) and subtracting localOffset in computeCorrectedPlacePoses (candidate/controller/missionController.js#L48-L83) eliminates the bias completely, achieving placementError.xy = 0.00 mm on soak_test_fault seed 77 and 3/3 seeds (100..102).",
+    "citations": ["07_open_questions.md (REC-07)", "packages/simulation-engine/index.js#L393-L396", "candidate/controller/missionController.js#L48-L83"],
+    "supersededBy": null,
+    "scenarios": ["soak_test_fault"],
+    "tags": ["sensor-noise", "accuracy", "resolved"]
+  },
+  {
+    "id": "C-19",
+    "source": "07_open_questions.md (REC-07)",
+    "claim": "Open question 3: Can the controller handle an unseen scenario combining raised obstacle(s), shifted source & destination stations, bounded sensor noise, and first-attempt GRIPPER_SLIP_FAULT simultaneously without hardcoding?",
+    "status": "unverified",
+    "evidence": "Controller derives all poses and obstacles dynamically from scanEnvironment() / getObjectPose() and passes soak_test_fault (0.42 m barrier + shifted B + noise + slip) and obstacle_pillar_shifted / obstacle_inner_block, but an unseen held-out scenario combining all four (e.g., tall pillar + shifted A & B + noise + slip) has not yet been tested locally. Next action: create candidate/experiments/custom_combined_faults.json and test with npm run sim.",
+    "citations": ["07_open_questions.md (REC-07)", "candidate/controller/missionController.js"],
+    "supersededBy": null,
+    "scenarios": ["soak_test_fault", "custom_combined_faults"],
+    "tags": ["generalization", "open-question", "next-action"]
+  }
+]
